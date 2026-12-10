@@ -1,0 +1,13 @@
+{
+  "name": "lastbuck-telegram-scanner",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check worker.mjs && node --test worker.test.mjs",
+    "deploy": "npx --yes wrangler@4.172.1 deploy --config wrangler.jsonc"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
