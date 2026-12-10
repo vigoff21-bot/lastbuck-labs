@@ -101,3 +101,31 @@ test('start message links to community for allowlisted user', async () => {
   const data=await res.json();
   assert.ok(data.reply_markup.inline_keyboard.flat().some(b=>b.url==='https://t.me/LastBuckCommunity'));
 });
+
+import {parseWallet,walletSummary,holderSummary,walletReport,runWallet} from './wallet.mjs';
+test('wallet commands validate input',()=>{
+  assert.equal(parseWallet('/wallet '+mint).invalid,false);
+  assert.equal(parseWallet('/holders bad').invalid,true);
+  assert.equal(parseWallet('/history '+mint+' extra').invalid,true);
+  assert.equal(parseWallet('/scan '+mint),null);
+});
+test('wallet sums raw amounts across token accounts',()=>{
+  const entry=amount=>({account:{data:{parsed:{info:{mint,tokenAmount:{amount,decimals:2}}}}}});
+  const w=walletSummary(1500000000,[[entry('100')],[entry('25')]]);
+  assert.equal(w.sol,'1.5');
+  assert.equal(w.count,1);
+  assert.match(w.rows[0],/1.25$/);
+});
+test('largest accounts share uses supply and rejects inconsistent snapshots',()=>{
+  assert.equal(holderSummary({amount:'1000'},[{address:mint,amount:'250'}]).share,'25.00%');
+  assert.throws(()=>holderSummary({amount:'100'},[{address:mint,amount:'250'}]));
+});
+test('history report explicitly limits scope',async()=>{
+  const text=await walletReport('/history',mint,async(method,params)=>{
+    assert.equal(method,'getSignaturesForAddress');assert.equal(params[1].limit,5);return [];
+  });
+  assert.match(text,/may omit associated token account activity/);
+});
+test('wallet missing key does not call provider',async()=>{
+  assert.match(await runWallet('/wallet',mint,'',()=>{throw Error('must not fetch')}),/not configured/);
+});
