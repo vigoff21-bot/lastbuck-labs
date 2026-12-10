@@ -1,6 +1,6 @@
 # LAST BUCK Telegram Scanner — private pilot
 
-Read-only Cloudflare Worker prototype using DEX Screener's documented token endpoint. Responds to /scan in explicitly allowlisted private chats only. Not a complete risk scan, not a trading bot and not deployed.
+Read-only Cloudflare Worker prototype using Jupiter's authenticated Tokens API V2. Responds to /scan in explicitly allowlisted private chats only. Not a complete risk scan, not a trading bot and not deployed.
 
 ## Setup
 1. Create a dedicated bot using Telegram @BotFather. Keep its token private; never commit it.
@@ -9,11 +9,14 @@ Read-only Cloudflare Worker prototype using DEX Screener's documented token endp
 4. Visit the production workers.dev URL with /setup appended. Enter the webhook secret in the password field and activate the webhook. Send /id privately to the bot and set PILOT_USER_IDS to your numeric chat ID (or comma-separated IDs of consenting testers). Delete SETUP_ENABLED and redeploy to disable the setup page and /id. Empty allowlist denies scans. Never share credentials in chat, URLs or commits. /health reports configuration presence, not live upstream health.
 5. Test /start, /scan with a known mint, invalid addresses, missing data and invalid webhook secret. Keep the bot private until production controls are implemented.
 
+## V1.2 market data
+Add JUPITER_API_KEY as a Worker Secret using an active key within your plan limits. The scanner uses GET https://api.jup.ag/tokens/v2/search?query=MINT, validates the exact returned mint, caches results for 60 seconds per Worker instance, and backs off on HTTP 429. No automatic retry or switching to the rate-limited public endpoints. Provider fields may be absent. Total liquidity is not pool-specific and no exit quote is calculated. Documentation: https://developers.jup.ag/docs/guides/how-to-get-token-information
+
 ## Limitations
-- Source: https://docs.dexscreener.com/api/reference
+- Source: Jupiter Tokens API V2.
 - Telegram webhook docs: https://core.telegram.org/bots/api#setwebhook
-- No holder checks, live Jupiter quotes, trade execution or wallet access.
-- Illustrative $100 exit is a symmetric AMM estimate, not pool-specific or an executable quote. No assumption of token safety.
+- Provider-reported holder and authority indicators are not independent on-chain checks. No executable quotes, trade execution or wallet access.
+- No exit estimate from aggregate liquidity. No assumption of token safety.
 - Instance-local cooldown is not a global rate limit. Public rollout requires durable global quota controls, deduplication, monitoring and live verification.
 - No paid services enabled. Check upstream usage limits and commercial terms before expanding.
-- This is prototype source; it has not been live-tested or deployed.
+- Telegram webhook was verified in the pilot. V1.2 market-data integration has not yet been live-tested.
