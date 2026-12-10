@@ -24,7 +24,7 @@ export function createRpc(key,fetchImpl=fetch){
     const url=new URL('https://mainnet.helius-rpc.com/');
     url.searchParams.set('api-key',key);
     let response;
-    try{response=await fetchImpl(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),redirect:'error',signal:AbortSignal.timeout(4500)});}
+    try{response=await fetchImpl(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),redirect:'manual',signal:AbortSignal.timeout(4500)});}
     catch{throw Error('Helius network unavailable');}
     if(response.status===429){
       const h=response.headers.get('retry-after');
@@ -66,19 +66,14 @@ export async function walletReport(cmd,address,rpc){
   const head='🐸 LAST BUCK | '+(cmd==='/holders'?'HOLDER ACCOUNTS':cmd==='/history'?'ADDRESS HISTORY':cmd==='/dev'?'DEV ADDRESS REVIEW':'WALLET SNAPSHOT')+'\nCA: '+address+'\n';
   const source='\n\nSource: Helius RPC · confirmed commitment\nRetrieved: '+new Date().toISOString();
   if(cmd==='/wallet'||cmd==='/dev'){
-    const b=await rpc('getBalance',[address,{commitment:'confirmed'}]);
-    const groups=[];
-    for(const programId of PROGRAMS){
-      const r=await rpc('getTokenAccountsByOwner',[address,{programId},{encoding:'jsonParsed',commitment:'confirmed'}]);
-      if(!Array.isArray(r?.value))throw Error('Token accounts unavailable');
-      groups.push(r.value);
-    }
+    const [b,...results]=await Promise.all([rpc('getBalance',[address,{commitment:'confirmed'}]),...PROGRAMS.map(programId=>rpc('getTokenAccountsByOwner',[address,{programId},{encoding:'jsonParsed',commitment:'confirmed'}]))]);
+    if(results.some(r=>!Array.isArray(r?.value)))throw Error('Token accounts unavailable');
+    const groups=results.map(r=>r.value);
     const w=walletSummary(b?.value,groups);
     return head+'\n💼 BALANCES\nSOL: '+w.sol+'\nDistinct nonzero token mints: '+w.count+'\n'+(w.rows.join('\n')||'No nonzero parsed balances')+'\nUp to 5 mints, alphabetical; includes SPL and Token-2022. No USD valuation.'+(w.malformed?'\nSome entries could not be parsed: '+w.malformed:'')+(cmd==='/dev'?'\nUser-supplied address; creator identity not verified.':'')+source;
   }
   if(cmd==='/holders'){
-    const s=await rpc('getTokenSupply',[address,{commitment:'confirmed'}]);
-    const a=await rpc('getTokenLargestAccounts',[address,{commitment:'confirmed'}]);
+    const [s,a]=await Promise.all([rpc('getTokenSupply',[address,{commitment:'confirmed'}]),rpc('getTokenLargestAccounts',[address,{commitment:'confirmed'}])]);
     const h=holderSummary(s?.value,a?.value);
     return head+'\n🐋 CONCENTRATION\nTop '+h.count+' token accounts: '+h.share+' of reported supply\n'+h.rows.join('\n')+'\nThese are token accounts, NOT unique owners. Pools and vaults may be included. Not an audit.'+source;
   }
