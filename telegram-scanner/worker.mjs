@@ -57,37 +57,70 @@ async function setup(request, env, url) {
 }
 
 
-// Provider fallback is bounded to two requests per scan. No credentials sent.
-export async function marketData(address, fetchImpl = fetch) {
-  const status = [];
-  const request = async (label, url) => {
-    try {
-      const res = await fetchImpl(url,{headers:{accept:'application/json'},signal:AbortSignal.timeout(4000),redirect:'manual'});
-      status.push(label+' HTTP '+res.status);
-      if (!res.ok) return null;
-      return await res.json();
-    } catch { status.push(label+' network/JSON error'); return null; }
-  };
-  const dex = await request('DEX Screener','https://api.dexscreener.com/token-pairs/v1/solana/'+address);
-  if (Array.isArray(dex) && dex.some(p=>p?.chainId==='solana' && p?.baseToken?.address===address)) return {pairs:dex,source:'DEX Screener'};
-  const gecko = await request('GeckoTerminal','https://api.geckoterminal.com/api/v2/networks/solana/tokens/'+address+'/pools?include=base_token,dex');
-  const number = x => (typeof x==='number' || (typeof x==='string' && x.trim()!=='')) && Number.isFinite(Number(x)) && Number(x)>=0 ? Number(x) : null;
-  if (Array.isArray(gecko?.data)) {
-    const pairs = gecko.data.filter(p=>p?.relationships?.base_token?.data?.id==='solana_'+address).map(p=>{
-      const a=p.attributes ?? {};
-      const token=Array.isArray(gecko.included)?gecko.included.find(t=>t.id==='solana_'+address):null;
-      return {chainId:'solana',baseToken:{address,symbol:token?.attributes?.symbol ?? 'Token'},dexId:p.relationships?.dex?.data?.id,liquidity:{usd:number(a.reserve_in_usd)},volume:{h24:number(a.volume_usd?.h24)},marketCap:number(a.market_cap_usd)};
-    });
-    if (pairs.length) return {pairs,source:'GeckoTerminal'};
-  }
-  if (Array.isArray(dex) || Array.isArray(gecko?.data)) return {pairs:[],source:'DEX Screener / GeckoTerminal',status};
-  return {pairs:null,status};
+// V1.2: authenticated Jupiter token search, bounded cache and provider cooldown.
+const tokenCache = new Map();
+let jupiterBackoffUntil = 0;
+const metric = (v, suffix='') => typeof v==='number' && Number.isFinite(v) && v>=0 ? v.toLocaleString('en-US',{maximumFractionDigits:2})+suffix : 'Unavailable';
+const authority = v => v===true?'Disabled':v===false?'Enabled':'Unknown';
+export function jupiterReport(t) {
+  const s=t.stats24h;
+  const volume=typeof s?.buyVolume==='number' && typeof s?.sellVolume==='number' && s.buyVolume>=0 && s.sellVolume>=0 ? s.buyVolume+s.sellVolume:null;
+  const price=typeof t.usdPrice==='number' && Number.isFinite(t.usdPrice) && t.usdPrice>=0 ? '$'+t.usdPrice.toPrecision(5) : 'Unavailable';
+  const date=typeof t.updatedAt==='string' && Number.isFinite(Date.parse(t.updatedAt)) ? new Date(t.updatedAt).toISOString():'Unknown';
+  return [
+    '🐸 LAST BUCK | TOKEN SCANNER V1.2 BETA',
+    clean(t.name)+' ('+clean(t.symbol)+')',
+    'CA: '+t.id,
+    'Price: '+price,
+    'Market cap: '+usd(t.mcap),
+    'Total liquidity: '+usd(t.liquidity),
+    '24h volume: '+usd(volume),
+    'Holders: '+metric(t.holderCount),
+    'Organic score: '+metric(t.organicScore,'/100'),
+    'Mint authority: '+authority(t.audit?.mintAuthorityDisabled),
+    'Freeze authority: '+authority(t.audit?.freezeAuthorityDisabled),
+    'Top holders: '+metric(t.audit?.topHoldersPercentage,'%'),
+    'Developer share: '+metric(t.audit?.devBalancePercentage,'%'),
+    'Jupiter verification: '+(t.isVerified===true?'Verified':t.isVerified===false?'Unverified':'Unknown'),
+    'Suspicious flag: '+(t.audit?.isSus===true?'Flagged':'Not reported'),
+    'Source: Jupiter Tokens API V2',
+    'Provider updated: '+date,
+    'Total liquidity is not an executable exit quote. Missing fields are unknown. No guarantee of safety.',
+    SITE
+  ].join('\n');
+}
+export async function jupiterScan(address, key, fetchImpl=fetch) {
+  if (!key) return 'Jupiter API key missing. Configure JUPITER_API_KEY in Worker Secrets.';
+  if (!ADDRESS.test(address)) return 'Invalid Solana address format.';
+  const now=Date.now();
+  const cached=tokenCache.get(address);
+  if (cached && cached.until>now) return cached.text+'\nCached response (up to 60s).';
+  if (now<jupiterBackoffUntil) return 'Jupiter temporarily rate limited. Try again in '+Math.ceil((jupiterBackoffUntil-now)/1000)+' seconds.';
+  try {
+    const res=await fetchImpl('https://api.jup.ag/tokens/v2/search?query='+encodeURIComponent(address),{headers:{'x-api-key':key,accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(6000)});
+    if (res.status===429) {
+      const header=res.headers.get('retry-after');
+      const seconds=header && /^\d+$/.test(header)?Number(header):0;
+      const date=header?Date.parse(header):NaN;
+      const delay=Math.max(60000,seconds*1000,Number.isFinite(date)?date-Date.now():0);
+      jupiterBackoffUntil=Date.now()+delay;
+      return 'Jupiter HTTP 429. Try again in '+Math.ceil(delay/1000)+' seconds.';
+    }
+    if (!res.ok) return 'Jupiter HTTP '+res.status+'. '+(res.status===401||res.status===403?'Check Worker API key and plan.':'Data unavailable.');
+    const data=await res.json();
+    if (!Array.isArray(data)) return 'Jupiter returned an unexpected response.';
+    const token=data.find(t=>t?.id===address);
+    const text=token?jupiterReport(token):'Token not found in Jupiter index. This does not establish safety or tradability.\n'+SITE;
+    if (tokenCache.size>=200) tokenCache.clear();
+    tokenCache.set(address,{text,until:Date.now()+60000});
+    return text;
+  } catch { return 'Jupiter network or response error. Try later.'; }
 }
 
 export default { async fetch(request, env) {
   const url = new URL(request.url);
   if (url.pathname === '/setup') return setup(request,env,url);
-  if (url.pathname === '/health' && request.method === 'GET') return Response.json({service:'LAST BUCK Scanner pilot V1.1', configured:Boolean(env.WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN), pilotConfigured:Boolean(env.PILOT_USER_IDS), setupEnabled:env.SETUP_ENABLED === 'true'},{headers:{'cache-control':'no-store'}});
+  if (url.pathname === '/health' && request.method === 'GET') return Response.json({service:'LAST BUCK Scanner pilot V1.2', jupiterConfigured:Boolean(env.JUPITER_API_KEY), configured:Boolean(env.WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN), pilotConfigured:Boolean(env.PILOT_USER_IDS), setupEnabled:env.SETUP_ENABLED === 'true'},{headers:{'cache-control':'no-store'}});
   if (url.pathname !== '/webhook' || request.method !== 'POST') return new Response('Not found', {status:404});
   if (!env.WEBHOOK_SECRET || request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== env.WEBHOOK_SECRET) return new Response('Forbidden', {status:403});
   let update;
@@ -107,9 +140,6 @@ export default { async fetch(request, env) {
   if (lastScan.size >= 1000) lastScan.clear();
   lastScan.set(id,now);
   try {
-    const data = await marketData(address);
-    if (data.pairs === null) return reply(id,'Market data unavailable. '+data.status.join(' | '));
-    if (data.pairs.length === 0) return reply(id,'No matching indexed base-token pool returned. '+data.status.join(' | ')+'\n'+SITE);
-    return reply(id,report(address,data.pairs,data.source));
+    return reply(id,await jupiterScan(address,env.JUPITER_API_KEY));
   } catch { return reply(id,'Market data temporarily unavailable.'); }
 }};
