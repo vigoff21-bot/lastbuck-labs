@@ -60,6 +60,7 @@ async function setup(request, env, url) {
 // V1.2: authenticated Jupiter token search, bounded cache and provider cooldown.
 const tokenCache = new Map();
 let jupiterBackoffUntil = 0;
+let nextJupiterRequest = 0;
 const metric = (v, suffix='') => typeof v==='number' && Number.isFinite(v) && v>=0 ? v.toLocaleString('en-US',{maximumFractionDigits:2})+suffix : 'Unavailable';
 const authority = v => v===true?'Disabled':v===false?'Enabled':'Unknown';
 export function jupiterReport(t) {
@@ -96,14 +97,21 @@ export async function jupiterScan(address, key, fetchImpl=fetch) {
   const cached=tokenCache.get(address);
   if (cached && cached.until>now) return cached.text+'\nCached response (up to 60s).';
   if (now<jupiterBackoffUntil) return 'Jupiter temporarily rate limited. Try again in '+Math.ceil((jupiterBackoffUntil-now)/1000)+' seconds.';
+  if (now < nextJupiterRequest) return 'Scanner is busy. Try again in one second.';
+  nextJupiterRequest = now + 1000;
   try {
     const res=await fetchImpl('https://api.jup.ag/tokens/v2/search?query='+encodeURIComponent(address),{headers:{'x-api-key':key,accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(6000)});
     if (res.status===429) {
       const header=res.headers.get('retry-after');
-      const seconds=header && /^\d+$/.test(header)?Number(header):0;
-      const date=header?Date.parse(header):NaN;
-      const delay=Math.max(60000,seconds*1000,Number.isFinite(date)?date-Date.now():0);
-      jupiterBackoffUntil=Date.now()+delay;
+      const numeric = header !== null && /^\d+$/.test(header);
+      const currentTime = Date.now();
+      const retryAt = numeric ? currentTime + Number(header) * 1000 : Date.parse(header);
+      const reset = res.headers.get('x-ratelimit-reset');
+      const resetAt = reset && /^\d+$/.test(reset) ? Number(reset) * 1000 : 0;
+      jupiterBackoffUntil = Math.max(currentTime + 60000,
+        Number.isSafeInteger(retryAt) ? retryAt : 0,
+        Number.isSafeInteger(resetAt) ? resetAt : 0);
+      const delay = jupiterBackoffUntil - currentTime;
       return 'Jupiter HTTP 429. Try again in '+Math.ceil(delay/1000)+' seconds.';
     }
     if (!res.ok) return 'Jupiter HTTP '+res.status+'. '+(res.status===401||res.status===403?'Check Worker API key and plan.':'Data unavailable.');
