@@ -6,7 +6,7 @@ const clean = value => String(value ?? 'Unknown').replace(/[\x00-\x1f\x7f\u202a-
 const reply = (chat, text) => Response.json({method:'sendMessage',chat_id:chat,text,link_preview_options:{is_disabled:true}});
 const ok = () => new Response('OK');
 const lastScan = new Map();
-export function report(address, pairs) {
+export function report(address, pairs, source = 'DEX Screener') {
   const matches = Array.isArray(pairs) ? pairs.filter(p => p?.chainId === 'solana' && p?.baseToken?.address === address) : [];
   matches.sort((a,b) => (b.liquidity?.usd ?? -1) - (a.liquidity?.usd ?? -1));
   const p = matches[0];
@@ -28,7 +28,7 @@ export function report(address, pairs) {
     'Illustrative exit: ' + exit,
     'Model: symmetric constant-product pool; no fees, not a quote. May not fit this pool or bonding curve.',
     'Holder, mint/freeze, route and rug risks NOT checked.',
-    'Source: DEX Screener · retrieved ' + new Date().toISOString(),
+    'Source: ' + source + ' · retrieved ' + new Date().toISOString(),
     SITE
   ].join('\n');
 }
@@ -56,10 +56,38 @@ async function setup(request, env, url) {
   } catch { return respond('Telegram setup failed. Check configuration and retry.',502); }
 }
 
+
+// Provider fallback is bounded to two requests per scan. No credentials sent.
+export async function marketData(address, fetchImpl = fetch) {
+  const status = [];
+  const request = async (label, url) => {
+    try {
+      const res = await fetchImpl(url,{headers:{accept:'application/json'},signal:AbortSignal.timeout(4000),redirect:'manual'});
+      status.push(label+' HTTP '+res.status);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch { status.push(label+' network/JSON error'); return null; }
+  };
+  const dex = await request('DEX Screener','https://api.dexscreener.com/token-pairs/v1/solana/'+address);
+  if (Array.isArray(dex) && dex.some(p=>p?.chainId==='solana' && p?.baseToken?.address===address)) return {pairs:dex,source:'DEX Screener'};
+  const gecko = await request('GeckoTerminal','https://api.geckoterminal.com/api/v2/networks/solana/tokens/'+address+'/pools?include=base_token,dex');
+  const number = x => (typeof x==='number' || (typeof x==='string' && x.trim()!=='')) && Number.isFinite(Number(x)) && Number(x)>=0 ? Number(x) : null;
+  if (Array.isArray(gecko?.data)) {
+    const pairs = gecko.data.filter(p=>p?.relationships?.base_token?.data?.id==='solana_'+address).map(p=>{
+      const a=p.attributes ?? {};
+      const token=Array.isArray(gecko.included)?gecko.included.find(t=>t.id==='solana_'+address):null;
+      return {chainId:'solana',baseToken:{address,symbol:token?.attributes?.symbol ?? 'Token'},dexId:p.relationships?.dex?.data?.id,liquidity:{usd:number(a.reserve_in_usd)},volume:{h24:number(a.volume_usd?.h24)},marketCap:number(a.market_cap_usd)};
+    });
+    if (pairs.length) return {pairs,source:'GeckoTerminal'};
+  }
+  if (Array.isArray(dex) || Array.isArray(gecko?.data)) return {pairs:[],source:'DEX Screener / GeckoTerminal',status};
+  return {pairs:null,status};
+}
+
 export default { async fetch(request, env) {
   const url = new URL(request.url);
   if (url.pathname === '/setup') return setup(request,env,url);
-  if (url.pathname === '/health' && request.method === 'GET') return Response.json({service:'LAST BUCK Scanner pilot', configured:Boolean(env.WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN), pilotConfigured:Boolean(env.PILOT_USER_IDS), setupEnabled:env.SETUP_ENABLED === 'true'},{headers:{'cache-control':'no-store'}});
+  if (url.pathname === '/health' && request.method === 'GET') return Response.json({service:'LAST BUCK Scanner pilot V1.1', configured:Boolean(env.WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN), pilotConfigured:Boolean(env.PILOT_USER_IDS), setupEnabled:env.SETUP_ENABLED === 'true'},{headers:{'cache-control':'no-store'}});
   if (url.pathname !== '/webhook' || request.method !== 'POST') return new Response('Not found', {status:404});
   if (!env.WEBHOOK_SECRET || request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== env.WEBHOOK_SECRET) return new Response('Forbidden', {status:403});
   let update;
@@ -79,8 +107,9 @@ export default { async fetch(request, env) {
   if (lastScan.size >= 1000) lastScan.clear();
   lastScan.set(id,now);
   try {
-    const response = await fetch('https://api.dexscreener.com/tokens/v1/solana/' + address, {signal:AbortSignal.timeout(6000), redirect:'manual'});
-    if (!response.ok) return reply(id,'Market data unavailable. Try again later.');
-    return reply(id,report(address,await response.json()));
+    const data = await marketData(address);
+    if (data.pairs === null) return reply(id,'Market data unavailable. '+data.status.join(' | '));
+    if (data.pairs.length === 0) return reply(id,'No matching indexed base-token pool returned. '+data.status.join(' | ')+'\n'+SITE);
+    return reply(id,report(address,data.pairs,data.source));
   } catch { return reply(id,'Market data temporarily unavailable.'); }
 }};
