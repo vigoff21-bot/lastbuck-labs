@@ -23,3 +23,6 @@ Add JUPITER_API_KEY as a Worker Secret using an active key within your plan limi
 
 ## V1.3 pilot
 Paste a bare mint or use `/scan MINT`. Reports separate market, distribution, authority and heuristic notes, flag provider timestamps at least 15 minutes old, and include fixed-domain chart, explorer and Intelligence links. Provider metrics and heuristic thresholds are not independently validated. Access remains private and allowlisted. Rotate any webhook secret previously shared in chat, re-register the webhook and disable setup before expanding the pilot. Global rate limiting and deduplication are not yet implemented.
+
+## V1.4 interface
+Paste a mint or use `/scan MINT` for the compact report. Use `/scanfull MINT` for the detailed report. The copy-command button copies text locally; paste and send it to request the other view. The Copy CA button copies the mint. Every successful report and the welcome menu link to https://t.me/LastBuckCommunity. HTML is escaped for provider-controlled values. The pilot allowlist, instance-local cache, cooldown and required secrets are unchanged. Wallet RPC integration is not included in this UI release. Production deploy runs the existing npm check command before publishing.
