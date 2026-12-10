@@ -32,8 +32,34 @@ export function report(address, pairs) {
     SITE
   ].join('\n');
 }
+
+// Temporary, password-protected setup page. Disable SETUP_ENABLED after registration.
+const setupHeaders = {'cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
+async function setup(request, env, url) {
+  const respond = (message, status=200) => new Response(message,{status,headers:{...setupHeaders,'content-type':'text/plain; charset=utf-8'}});
+  if (env.SETUP_ENABLED !== 'true') return respond('Not found',404);
+  if (!env.WEBHOOK_SECRET || !/^[A-Za-z0-9_-]{32,256}$/.test(env.WEBHOOK_SECRET) || !env.TELEGRAM_BOT_TOKEN) return respond('Setup secrets missing or invalid',503);
+  if (request.method === 'GET') return new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LAST BUCK setup</title><h1>LAST BUCK Scanner setup</h1><form method="post" action="/setup"><label>Webhook secret <input name="secret" type="password" required autocomplete="off"></label> <button type="submit">Activate webhook</button></form>',{headers:{...setupHeaders,'content-type':'text/html; charset=utf-8'}});
+  if (request.method !== 'POST') return respond('Method not allowed',405);
+  let secret;
+  try { secret = (await request.formData()).get('secret'); } catch { return respond('Bad request',400); }
+  if (secret !== env.WEBHOOK_SECRET) return respond('Forbidden',403);
+  if (!url.hostname.endsWith('.workers.dev') || url.protocol !== 'https:') return respond('Use the production workers.dev URL',400);
+  try {
+    const response = await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/setWebhook',{
+      method:'POST', headers:{'content-type':'application/json'}, redirect:'manual', signal:AbortSignal.timeout(8000),
+      body:JSON.stringify({url:url.origin+'/webhook',secret_token:env.WEBHOOK_SECRET,allowed_updates:['message'],max_connections:1})
+    });
+    const data=await response.json();
+    if (!response.ok || data.ok!==true) return respond('Telegram rejected setup. Check bot token and Worker URL.',502);
+    return respond('WEBHOOK ACTIVE. Open your bot, send /id, add your ID to PILOT_USER_IDS, then delete SETUP_ENABLED.');
+  } catch { return respond('Telegram setup failed. Check configuration and retry.',502); }
+}
+
 export default { async fetch(request, env) {
   const url = new URL(request.url);
+  if (url.pathname === '/setup') return setup(request,env,url);
+  if (url.pathname === '/health' && request.method === 'GET') return Response.json({service:'LAST BUCK Scanner pilot', configured:Boolean(env.WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN), pilotConfigured:Boolean(env.PILOT_USER_IDS), setupEnabled:env.SETUP_ENABLED === 'true'},{headers:{'cache-control':'no-store'}});
   if (url.pathname !== '/webhook' || request.method !== 'POST') return new Response('Not found', {status:404});
   if (!env.WEBHOOK_SECRET || request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== env.WEBHOOK_SECRET) return new Response('Forbidden', {status:403});
   let update;
@@ -42,6 +68,7 @@ export default { async fetch(request, env) {
   if (!msg || msg.from?.is_bot || msg.chat?.type !== 'private' || typeof msg.text !== 'string') return ok();
   const id = msg.chat.id;
   const allow = String(env.PILOT_USER_IDS ?? '').split(',').map(s=>s.trim()).filter(Boolean);
+  if (env.SETUP_ENABLED === 'true' && msg.text.trim() === '/id') return reply(id,'Your Telegram chat ID: '+id);
   if (!allow.includes(String(id))) return ok();
   const [cmd, address, ...extra] = msg.text.trim().split(/\s+/);
   if (cmd === '/start' || cmd === '/help') return reply(id,'🐸 LAST BUCK Scanner — private pilot\nUse /scan SOLANA_TOKEN_ADDRESS\nRead-only research; no wallet connection.\n' + SITE);
@@ -52,7 +79,7 @@ export default { async fetch(request, env) {
   if (lastScan.size >= 1000) lastScan.clear();
   lastScan.set(id,now);
   try {
-    const response = await fetch('https://api.dexscreener.com/tokens/v1/solana/' + address, {signal:AbortSignal.timeout(6000), redirect:'error'});
+    const response = await fetch('https://api.dexscreener.com/tokens/v1/solana/' + address, {signal:AbortSignal.timeout(6000), redirect:'manual'});
     if (!response.ok) return reply(id,'Market data unavailable. Try again later.');
     return reply(id,report(address,await response.json()));
   } catch { return reply(id,'Market data temporarily unavailable.'); }
