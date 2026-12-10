@@ -5,8 +5,8 @@ Read-only Cloudflare Worker prototype using DEX Screener's documented token endp
 ## Setup
 1. Create a dedicated bot using Telegram @BotFather. Keep its token private; never commit it.
 2. Create a separate Cloudflare Worker on the Free plan using worker.mjs. Do not change the production Intelligence gateway.
-3. Add a strong random WEBHOOK_SECRET as a Worker secret (Telegram permits A-Z, a-z, 0-9, underscore and hyphen). Set PILOT_USER_IDS to the comma-separated numeric Telegram IDs of consenting testers. Empty allowlist denies everyone.
-4. From a trusted local environment register the webhook via Telegram setWebhook with url=https://YOUR-WORKER/webhook, secret_token matching WEBHOOK_SECRET, allowed_updates=["message"], and max_connections=1. Use the bot token from a local secret; never put it in a public link or commit.
+3. Add TELEGRAM_BOT_TOKEN as a Worker secret, plus a random WEBHOOK_SECRET of 32–256 characters (A-Z, a-z, 0-9, underscore or hyphen). Set SETUP_ENABLED to the text value true temporarily.
+4. Visit the production workers.dev URL with /setup appended. Enter the webhook secret in the password field and activate the webhook. Send /id privately to the bot and set PILOT_USER_IDS to your numeric chat ID (or comma-separated IDs of consenting testers). Delete SETUP_ENABLED and redeploy to disable the setup page and /id. Empty allowlist denies scans. Never share credentials in chat, URLs or commits. /health reports configuration presence, not live upstream health.
 5. Test /start, /scan with a known mint, invalid addresses, missing data and invalid webhook secret. Keep the bot private until production controls are implemented.
 
 ## Limitations
