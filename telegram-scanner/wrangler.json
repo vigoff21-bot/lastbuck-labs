@@ -1,0 +1,9 @@
+{
+  "name": "lastbuck-scanner",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-10",
+  "keep_vars": true,
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false
+}
