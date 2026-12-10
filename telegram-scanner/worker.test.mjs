@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { jupiterReport, jupiterScan, parseScan, scanButtons } from './worker.mjs';
+import worker, { jupiterReport, jupiterScan, parseScan, scanButtons, formatTelegram } from './worker.mjs';
 
 const origin = 'https://example.workers.dev';
 const mint = 'So11111111111111111111111111111111111111112';
@@ -69,4 +69,35 @@ test('non-allowlisted user cannot scan even with valid webhook secret', async ()
   const req=request('/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':'test-only'},body:JSON.stringify({message:{chat:{id:123,type:'private'},text:mint}})});
   const res=await worker.fetch(req,{WEBHOOK_SECRET:'test-only',PILOT_USER_IDS:'456'});
   assert.equal(await res.text(),'OK');
+});
+
+test('compact and full reports retain warnings and use same data', () => {
+  const t={id:mint,name:'Mock',symbol:'MOCK',holderCount:5,organicScore:0,updatedAt:'2026-12-10T16:00:00Z'};
+  const now=Date.parse('2026-12-10T18:00:00Z');
+  const quick=jupiterReport(t,now,false);
+  const full=jupiterReport(t,now,true);
+  assert.ok(quick.length<full.length);
+  assert.match(quick,/120 min old/);
+  assert.match(quick,/Research warnings: 2/);
+  assert.match(full,/Fewer than 20/);
+  assert.deepEqual(parseScan('/scanfull '+mint),{address:mint,full:true});
+});
+test('community and copy buttons require no callback updates', () => {
+  const b=scanButtons(mint).inline_keyboard.flat();
+  assert.ok(b.some(x=>x.url==='https://t.me/LastBuckCommunity'));
+  assert.ok(b.some(x=>x.copy_text?.text===mint));
+  assert.ok(b.some(x=>x.copy_text?.text==='/scanfull '+mint));
+  assert.ok(scanButtons(mint,true).inline_keyboard.flat().some(x=>x.copy_text?.text==='/scan '+mint));
+});
+test('Telegram HTML escapes untrusted token names and formats address', () => {
+  const html=formatTelegram('Scanner\n<script>&<b>fake</b>\nCA: '+mint);
+  assert.ok(html.includes('&lt;script&gt;&amp;&lt;b&gt;fake&lt;/b&gt;'));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('<code>'+mint+'</code>'));
+});
+test('start message links to community for allowlisted user', async () => {
+  const req=request('/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':'test-only'},body:JSON.stringify({message:{chat:{id:123,type:'private'},text:'/start'}})});
+  const res=await worker.fetch(req,{WEBHOOK_SECRET:'test-only',PILOT_USER_IDS:'123'});
+  const data=await res.json();
+  assert.ok(data.reply_markup.inline_keyboard.flat().some(b=>b.url==='https://t.me/LastBuckCommunity'));
 });
