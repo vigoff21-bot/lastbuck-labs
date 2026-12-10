@@ -20,3 +20,6 @@ Add JUPITER_API_KEY as a Worker Secret using an active key within your plan limi
 - Instance-local cooldown is not a global rate limit. Public rollout requires durable global quota controls, deduplication, monitoring and live verification.
 - No paid services enabled. Check upstream usage limits and commercial terms before expanding.
 - Telegram webhook was verified in the pilot. V1.2 market-data integration has not yet been live-tested.
+
+## V1.3 pilot
+Paste a bare mint or use `/scan MINT`. Reports separate market, distribution, authority and heuristic notes, flag provider timestamps at least 15 minutes old, and include fixed-domain chart, explorer and Intelligence links. Provider metrics and heuristic thresholds are not independently validated. Access remains private and allowlisted. Rotate any webhook secret previously shared in chat, re-register the webhook and disable setup before expanding the pilot. Global rate limiting and deduplication are not yet implemented.

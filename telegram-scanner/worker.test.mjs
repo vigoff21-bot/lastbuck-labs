@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { jupiterReport, jupiterScan } from './worker.mjs';
+import worker, { jupiterReport, jupiterScan, parseScan, scanButtons } from './worker.mjs';
 
 const origin = 'https://example.workers.dev';
 const mint = 'So11111111111111111111111111111111111111112';
@@ -43,4 +43,30 @@ test('Jupiter exact address match and cache', async () => {
   assert.match(await jupiterScan(mint,'test-only',fakeFetch), /Holders: 42/);
   assert.match(await jupiterScan(mint,'test-only',fakeFetch), /Cached response/);
   assert.equal(calls,1);
+});
+
+test('bare CA and scan command parsed, extra input rejected', () => {
+  assert.deepEqual(parseScan(mint), {address:mint});
+  assert.deepEqual(parseScan('/scan '+mint), {address:mint});
+  assert.deepEqual(parseScan('/scan '+mint+' extra'), {invalid:true});
+  assert.deepEqual(parseScan('hello'), {});
+});
+test('freshness warning and unknown suspicious flag', () => {
+  const now=Date.parse('2026-12-10T18:00:00Z');
+  const output=jupiterReport({id:mint,updatedAt:'2026-12-10T16:00:00Z',holderCount:5,organicScore:0,audit:{mintAuthorityDisabled:false}},now);
+  assert.match(output,/120 min old/);
+  assert.match(output,/Fewer than 20/);
+  assert.match(output,/Mint authority enabled/);
+  assert.match(output,/Suspicious flag: Unknown/);
+  assert.match(jupiterReport({id:mint},now),/freshness unknown/);
+});
+test('safe buttons use fixed domains', () => {
+  const buttons=scanButtons(mint).inline_keyboard;
+  assert.equal(buttons[0][1].url,'https://solscan.io/token/'+mint);
+  assert.equal(scanButtons('https://bad.example'),undefined);
+});
+test('non-allowlisted user cannot scan even with valid webhook secret', async () => {
+  const req=request('/webhook',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':'test-only'},body:JSON.stringify({message:{chat:{id:123,type:'private'},text:mint}})});
+  const res=await worker.fetch(req,{WEBHOOK_SECRET:'test-only',PILOT_USER_IDS:'456'});
+  assert.equal(await res.text(),'OK');
 });
