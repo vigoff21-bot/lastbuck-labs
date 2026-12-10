@@ -6,6 +6,10 @@ LAST BUCK Intelligence is a Solana research toolkit focused on accessible token 
 
 [Website](https://lastbuck.lastbuck.workers.dev) · [Intelligence terminal](https://lastbuck.lastbuck.workers.dev/intelligence.html) · [X](https://x.com/LASTBUCKsol) · [Telegram](https://t.me/LastBuckCommunity)
 
+## Developer SDK — 1.0.0-beta.1
+
+The [LAST BUCK JavaScript SDK](./sdk) includes dependency-free AMM exit and whale-impact simulations, net PNL calculations and a read-only gateway client. See the [quick start](./sdk/README.md) and [tests](./sdk/test/sdk.test.mjs). SDK code is MIT-licensed; the website and artwork are not included.
+
 ## Tools (beta)
 
 | Tool | Purpose |
@@ -42,6 +46,6 @@ Have an idea or found a bug? Open a GitHub issue with steps to reproduce it. Do 
 
 ## Project status
 
-This is a public documentation repository. Source code publication and licensing are pending review. Tools are experimental and rely on external data availability. Simulations are not forecasts or financial advice. Use of external APIs does not imply endorsement or partnership.
+This repository contains documentation and the new SDK beta. Publication of the production website and gateway source code remains pending review. Tools are experimental and rely on external data availability. Simulations are not forecasts or financial advice. Use of external APIs does not imply endorsement or partnership.
 
 **$LASTBUCK · Built for curious Solana users.**
