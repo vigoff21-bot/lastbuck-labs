@@ -3,7 +3,7 @@ const SITE = 'https://lastbuck.lastbuck.workers.dev/intelligence.html';
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const usd = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? '$' + value.toLocaleString('en-US', {maximumFractionDigits: 2}) : 'Unavailable';
 const clean = value => String(value ?? 'Unknown').replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 60);
-const reply = (chat, text) => Response.json({method:'sendMessage',chat_id:chat,text,link_preview_options:{is_disabled:true}});
+const reply = (chat, text, markup) => Response.json({method:'sendMessage',chat_id:chat,text,link_preview_options:{is_disabled:true},...(markup?{reply_markup:markup}:{})});
 const ok = () => new Response('OK');
 const lastScan = new Map();
 export function report(address, pairs, source = 'DEX Screener') {
@@ -62,31 +62,67 @@ const tokenCache = new Map();
 let jupiterBackoffUntil = 0;
 const metric = (v, suffix='') => typeof v==='number' && Number.isFinite(v) && v>=0 ? v.toLocaleString('en-US',{maximumFractionDigits:2})+suffix : 'Unavailable';
 const authority = v => v===true?'Disabled':v===false?'Enabled':'Unknown';
-export function jupiterReport(t) {
+export function parseScan(text) {
+  const parts=String(text ?? '').trim().split(/\s+/);
+  if(parts.length===1 && ADDRESS.test(parts[0])) return {address:parts[0]};
+  if(parts[0]==='/scan') return parts.length===2 && ADDRESS.test(parts[1]) ? {address:parts[1]} : {invalid:true};
+  return {};
+}
+export function scanButtons(address) {
+  if(!ADDRESS.test(address ?? '')) return undefined;
+  return {inline_keyboard:[
+    [{text:'📈 Chart',url:'https://dexscreener.com/solana/'+address},{text:'🔎 Solscan',url:'https://solscan.io/token/'+address}],
+    [{text:'🐸 Intelligence',url:SITE}]
+  ]};
+}
+export function jupiterReport(t, now=Date.now()) {
   const s=t.stats24h;
   const volume=typeof s?.buyVolume==='number' && typeof s?.sellVolume==='number' && s.buyVolume>=0 && s.sellVolume>=0 ? s.buyVolume+s.sellVolume:null;
   const price=typeof t.usdPrice==='number' && Number.isFinite(t.usdPrice) && t.usdPrice>=0 ? '$'+t.usdPrice.toPrecision(5) : 'Unavailable';
-  const date=typeof t.updatedAt==='string' && Number.isFinite(Date.parse(t.updatedAt)) ? new Date(t.updatedAt).toISOString():'Unknown';
+  const stamp=typeof t.updatedAt==='string'?Date.parse(t.updatedAt):NaN;
+  const date=Number.isFinite(stamp)?new Date(stamp).toISOString():'Unknown';
+  const age=Number.isFinite(stamp)&&stamp<=now?Math.floor((now-stamp)/60000):null;
+  const freshness=age===null?'⚠️ Data freshness unknown':age>=15?'⚠️ Provider data is '+age+' min old — verify before using.':'Provider updated '+age+' min ago';
+  const a=t.audit;
+  const notes=[];
+  if(a?.mintAuthorityDisabled===false) notes.push('• Mint authority enabled: supply may be increased.');
+  if(a?.freezeAuthorityDisabled===false) notes.push('• Freeze authority enabled: accounts may be frozen.');
+  if(a?.isSus===true) notes.push('• Jupiter reports a suspicious flag.');
+  if(typeof a?.topHoldersPercentage==='number'&&a.topHoldersPercentage>=50) notes.push('• Reported top-holder share ≥50%; inspect ownership.');
+  if(typeof t.holderCount==='number'&&t.holderCount<20) notes.push('• Fewer than 20 reported holders; distribution is very limited.');
+  if(typeof t.organicScore==='number'&&t.organicScore<20) notes.push('• Organic score below 20; provider suggests low organic activity.');
+  if(!notes.length) notes.push('• No configured warning triggered; this is not a safety check.');
   return [
-    '🐸 LAST BUCK | TOKEN SCANNER V1.2 BETA',
+    '🐸 LAST BUCK | SCANNER V1.3 BETA',
+    '━━━━━━━━━━━━━━━━━━',
     clean(t.name)+' ('+clean(t.symbol)+')',
     'CA: '+t.id,
+    '',
+    '📊 MARKET',
     'Price: '+price,
     'Market cap: '+usd(t.mcap),
     'Total liquidity: '+usd(t.liquidity),
     '24h volume: '+usd(volume),
+    '',
+    '🐋 DISTRIBUTION',
     'Holders: '+metric(t.holderCount),
+    'Top holders: '+metric(a?.topHoldersPercentage,'%'),
+    'Developer share: '+metric(a?.devBalancePercentage,'%'),
     'Organic score: '+metric(t.organicScore,'/100'),
-    'Mint authority: '+authority(t.audit?.mintAuthorityDisabled),
-    'Freeze authority: '+authority(t.audit?.freezeAuthorityDisabled),
-    'Top holders: '+metric(t.audit?.topHoldersPercentage,'%'),
-    'Developer share: '+metric(t.audit?.devBalancePercentage,'%'),
+    '',
+    '🛡️ AUTHORITY & FLAGS',
+    'Mint authority: '+authority(a?.mintAuthorityDisabled),
+    'Freeze authority: '+authority(a?.freezeAuthorityDisabled),
     'Jupiter verification: '+(t.isVerified===true?'Verified':t.isVerified===false?'Unverified':'Unknown'),
-    'Suspicious flag: '+(t.audit?.isSus===true?'Flagged':'Not reported'),
-    'Source: Jupiter Tokens API V2',
+    'Suspicious flag: '+(a?.isSus===true?'Flagged':a?.isSus===false?'False (provider)':'Unknown'),
+    '',
+    '⚠️ RESEARCH NOTES',
+    ...notes,
+    freshness,
     'Provider updated: '+date,
-    'Total liquidity is not an executable exit quote. Missing fields are unknown. No guarantee of safety.',
-    SITE
+    'Source: Jupiter Tokens API V2',
+    '',
+    'Heuristic notes, not an audit. Total liquidity is not an executable quote. No guarantee of safety.'
   ].join('\n');
 }
 export async function jupiterScan(address, key, fetchImpl=fetch) {
@@ -94,7 +130,7 @@ export async function jupiterScan(address, key, fetchImpl=fetch) {
   if (!ADDRESS.test(address)) return 'Invalid Solana address format.';
   const now=Date.now();
   const cached=tokenCache.get(address);
-  if (cached && cached.until>now) return cached.text+'\nCached response (up to 60s).';
+  if (cached && cached.until>now) return (cached.token?jupiterReport(cached.token,now):cached.text)+'\nCached response (up to 60s).';
   if (now<jupiterBackoffUntil) return 'Jupiter temporarily rate limited. Try again in '+Math.ceil((jupiterBackoffUntil-now)/1000)+' seconds.';
   try {
     const res=await fetchImpl('https://api.jup.ag/tokens/v2/search?query='+encodeURIComponent(address),{headers:{'x-api-key':key,accept:'application/json'},redirect:'manual',signal:AbortSignal.timeout(6000)});
@@ -112,7 +148,7 @@ export async function jupiterScan(address, key, fetchImpl=fetch) {
     const token=data.find(t=>t?.id===address);
     const text=token?jupiterReport(token):'Token not found in Jupiter index. This does not establish safety or tradability.\n'+SITE;
     if (tokenCache.size>=200) tokenCache.clear();
-    tokenCache.set(address,{text,until:Date.now()+60000});
+    tokenCache.set(address,{text,token,until:Date.now()+60000});
     return text;
   } catch { return 'Jupiter network or response error. Try later.'; }
 }
@@ -120,7 +156,7 @@ export async function jupiterScan(address, key, fetchImpl=fetch) {
 export default { async fetch(request, env) {
   const url = new URL(request.url);
   if (url.pathname === '/setup') return setup(request,env,url);
-  if (url.pathname === '/health' && request.method === 'GET') return Response.json({service:'LAST BUCK Scanner pilot V1.2', jupiterConfigured:Boolean(env.JUPITER_API_KEY), configured:Boolean(env.WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN), pilotConfigured:Boolean(env.PILOT_USER_IDS), setupEnabled:env.SETUP_ENABLED === 'true'},{headers:{'cache-control':'no-store'}});
+  if (url.pathname === '/health' && request.method === 'GET') return Response.json({service:'LAST BUCK Scanner pilot V1.3', jupiterConfigured:Boolean(env.JUPITER_API_KEY), configured:Boolean(env.WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN), pilotConfigured:Boolean(env.PILOT_USER_IDS), setupEnabled:env.SETUP_ENABLED === 'true'},{headers:{'cache-control':'no-store'}});
   if (url.pathname !== '/webhook' || request.method !== 'POST') return new Response('Not found', {status:404});
   if (!env.WEBHOOK_SECRET || request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== env.WEBHOOK_SECRET) return new Response('Forbidden', {status:403});
   let update;
@@ -131,15 +167,17 @@ export default { async fetch(request, env) {
   const allow = String(env.PILOT_USER_IDS ?? '').split(',').map(s=>s.trim()).filter(Boolean);
   if (env.SETUP_ENABLED === 'true' && msg.text.trim() === '/id') return reply(id,'Your Telegram chat ID: '+id);
   if (!allow.includes(String(id))) return ok();
-  const [cmd, address, ...extra] = msg.text.trim().split(/\s+/);
-  if (cmd === '/start' || cmd === '/help') return reply(id,'🐸 LAST BUCK Scanner — private pilot\nUse /scan SOLANA_TOKEN_ADDRESS\nRead-only research; no wallet connection.\n' + SITE);
-  if (cmd !== '/scan') return ok();
-  if (!ADDRESS.test(address ?? '') || extra.length) return reply(id,'Usage: /scan SOLANA_TOKEN_ADDRESS (base58 format)');
+  const cmd=msg.text.trim();
+  if (cmd==='/start'||cmd==='/help') return reply(id,'🐸 LAST BUCK Scanner V1.3 — private pilot\nPaste a Solana token address or use /scan ADDRESS.\nRead-only research; no wallet connection.\n'+SITE);
+  const {address,invalid}=parseScan(cmd);
+  if(invalid) return reply(id,'Usage: /scan SOLANA_TOKEN_ADDRESS (base58 format)');
+  if(!address) return ok();
   const now = Date.now();
   if (lastScan.has(id) && now-lastScan.get(id)<15000) return reply(id,'Please wait 15 seconds before scanning again.');
   if (lastScan.size >= 1000) lastScan.clear();
   lastScan.set(id,now);
   try {
-    return reply(id,await jupiterScan(address,env.JUPITER_API_KEY));
+    const result=await jupiterScan(address,env.JUPITER_API_KEY);
+    return reply(id,result,result.startsWith('🐸 LAST BUCK | SCANNER')?scanButtons(address):undefined);
   } catch { return reply(id,'Market data temporarily unavailable.'); }
 }};
