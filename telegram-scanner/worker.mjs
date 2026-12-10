@@ -1,3 +1,4 @@
+import { parseWallet, runWallet } from './wallet.mjs';
 // LAST BUCK Scanner — limited pilot, Cloudflare Worker.
 const SITE = 'https://lastbuck.lastbuck.workers.dev/intelligence.html';
 const COMMUNITY = 'https://t.me/LastBuckCommunity';
@@ -96,7 +97,7 @@ export function jupiterReport(t, now=Date.now(), full=true) {
   if(typeof t.organicScore==='number'&&t.organicScore<20) notes.push('• Organic score below 20; provider suggests low organic activity.');
   if(!notes.length) notes.push('• No configured warning triggered; this is not a safety check.');
   if(!full) return [
-    '🐸 LAST BUCK | SCANNER V1.4 BETA',
+    '🐸 LAST BUCK | SCANNER V1.5 BETA',
     clean(t.name)+' ('+clean(t.symbol)+')',
     'CA: '+t.id,
     '',
@@ -119,7 +120,7 @@ export function jupiterReport(t, now=Date.now(), full=true) {
     'For details, copy full command, paste and send.'
   ].join('\n');
   return [
-    '🐸 LAST BUCK | SCANNER V1.4 BETA',
+    '🐸 LAST BUCK | SCANNER V1.5 BETA',
     '━━━━━━━━━━━━━━━━━━',
     clean(t.name)+' ('+clean(t.symbol)+')',
     'CA: '+t.id,
@@ -192,7 +193,7 @@ export function formatTelegram(text) {
 export default { async fetch(request, env) {
   const url = new URL(request.url);
   if (url.pathname === '/setup') return setup(request,env,url);
-  if (url.pathname === '/health' && request.method === 'GET') return Response.json({service:'LAST BUCK Scanner pilot V1.4', jupiterConfigured:Boolean(env.JUPITER_API_KEY), configured:Boolean(env.WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN), pilotConfigured:Boolean(env.PILOT_USER_IDS), setupEnabled:env.SETUP_ENABLED === 'true'},{headers:{'cache-control':'no-store'}});
+  if (url.pathname === '/health' && request.method === 'GET') return Response.json({service:'LAST BUCK Scanner pilot V1.5', heliusConfigured:Boolean(env.HELIUS_API_KEY), jupiterConfigured:Boolean(env.JUPITER_API_KEY), configured:Boolean(env.WEBHOOK_SECRET && env.TELEGRAM_BOT_TOKEN), pilotConfigured:Boolean(env.PILOT_USER_IDS), setupEnabled:env.SETUP_ENABLED === 'true'},{headers:{'cache-control':'no-store'}});
   if (url.pathname !== '/webhook' || request.method !== 'POST') return new Response('Not found', {status:404});
   if (!env.WEBHOOK_SECRET || request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== env.WEBHOOK_SECRET) return new Response('Forbidden', {status:403});
   let update;
@@ -204,15 +205,22 @@ export default { async fetch(request, env) {
   if (env.SETUP_ENABLED === 'true' && msg.text.trim() === '/id') return reply(id,'Your Telegram chat ID: '+id);
   if (!allow.includes(String(id))) return ok();
   const cmd=msg.text.trim();
-  if (cmd==='/start'||cmd==='/help') return reply(id,'🐸 LAST BUCK Scanner V1.4 — private pilot\nPaste a Solana token address or use /scan ADDRESS for a quick view.\n/scanfull ADDRESS — detailed report.\nRead-only research; no wallet connection.',{inline_keyboard:[[{text:'🐸 Intelligence',url:SITE},{text:'👑 Community',url:COMMUNITY}]]});
-  const {address,invalid,full=false}=parseScan(cmd);
-  if(invalid) return reply(id,'Usage: /scan ADDRESS or /scanfull ADDRESS (base58 format)');
+  if (cmd==='/start'||cmd==='/help') return reply(id,'🐸 LAST BUCK Scanner V1.5 — private pilot\nPaste a Solana token address or use /scan ADDRESS for a quick view.\n/scanfull ADDRESS — detailed report.\n/wallet ADDRESS — SOL & token balances.\n/holders MINT — largest token accounts.\n/history ADDRESS — recent signatures.\n/dev ADDRESS — supplied address review.\nRead-only research; no wallet connection.',{inline_keyboard:[[{text:'🐸 Intelligence',url:SITE},{text:'👑 Community',url:COMMUNITY}]]});
+  const wallet=parseWallet(cmd);
+  const {address,invalid,full=false}=wallet??parseScan(cmd);
+  if(invalid) return reply(id,'Use /wallet ADDRESS, /holders MINT, /history ADDRESS, /dev ADDRESS, /scan ADDRESS or /scanfull ADDRESS.');
   if(!address) return ok();
   const now = Date.now();
   if (lastScan.has(id) && now-lastScan.get(id)<15000) return reply(id,'Please wait 15 seconds before scanning again.');
   if (lastScan.size >= 1000) lastScan.clear();
   lastScan.set(id,now);
   try {
+    if(wallet){
+      const result=await runWallet(wallet.cmd,address,env.HELIUS_API_KEY);
+      const success=result.startsWith('🐸 LAST BUCK |');
+      const buttons={inline_keyboard:[[{text:'🔎 Solscan',url:'https://solscan.io/'+(wallet.cmd==='/holders'?'token/':'account/')+address},{text:'📋 Copy address',copy_text:{text:address}}],[{text:'👑 LAST BUCK Community',url:COMMUNITY}]]};
+      return reply(id,success?formatTelegram(result):result,success?buttons:undefined,success);
+    }
     const result=await jupiterScan(address,env.JUPITER_API_KEY,fetch,full);
     const success=result.startsWith('🐸 LAST BUCK | SCANNER');
     return reply(id,success?formatTelegram(result):result,success?scanButtons(address,full):undefined,success);
